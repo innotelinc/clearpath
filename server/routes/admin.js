@@ -9,7 +9,9 @@ import { createAccount, emailDeliveryNote, sendCredentials, sendResetLink } from
 import { clearMailSettings, deliver, mailConfiguredFor, mailStatus, saveMailSettings, sendMail } from "../mail.js";
 import { STRATEGIES, TONES, generateDraft, getDraft, listDrafts, parseList } from "../studio.js";
 import { BUREAUS, letterPdf, letterText, labelsPdf, queuePdf } from "../pdf.js";
-import { createCertifiedLetter, lobConfigured, lobMode, parseAddress } from "../lob.js";
+import { parseAddress } from "../lob.js";
+import { receiptPdf } from "../mailmanapi.js";
+import { printMail, providerName } from "../print-mail.js";
 import {
   allRequests, clientDisputes, clientDocuments, clientMessages, clientPackages, clientRequests,
   clientTradelines, clientsMap, getClient, getDispute, getDocument, letterEvidence, listClients,
@@ -543,26 +545,26 @@ router.get("/mailroom/queue.pdf", (req, res) => {
   sendPdf(res, "clearpath-mailing-queue.pdf", queuePdf(req.tenant, ready, withInput, map));
 });
 
-/* Hand the package to Lob: print, postage and certified mail in one call. */
+/* Hand the package to the print-and-mail service: print, postage and certified mail in one call. */
 router.post("/mailroom/:id/send", async (req, res) => {
   const t = tenantId(req);
   const pkg = db.prepare("SELECT * FROM packages WHERE id = ? AND tenant_id = ?").get(Number(req.params.id), t);
   if (!pkg) return fail(res, 404, "Package not found", "That package is not in this workspace.");
   const target = `/app/mailroom/${pkg.id}`;
 
-  if (!lobConfigured) {
+  if (!printMail.configured) {
     return back(res, target, {
-      error: "Lob is not enabled yet. Set LOB_API_KEY (and LOB_WEBHOOK_SECRET) and restart, or mark the package mailed by hand."
+      error: "Lob is not enabled yet. Set LOB_API_KEY (and LOB_WEBHOOK_SECRET), or MAILMANAPI_KEY for MailmanAPI, and restart, or mark the package mailed by hand."
     });
   }
   if (pkg.status !== "Ready") {
-    return back(res, target, { error: "Only a package that is still ready can be sent through Lob." });
+    return back(res, target, { error: `Only a package that is still ready can be sent through ${printMail.name}.` });
   }
 
   const from = parseAddress(req.tenant.address, req.tenant.brand_name || req.tenant.name);
   if (!from) {
     return back(res, target, {
-      error: "Add the agency's full mailing address in Settings first — Lob needs a return address with city, state and ZIP."
+      error: `Add the agency's full mailing address in Settings first — ${printMail.name} needs a return address with city, state and ZIP.`
     });
   }
 
@@ -604,7 +606,7 @@ router.post("/mailroom/:id/send", async (req, res) => {
       tradeline
     });
     try {
-      const letter = await createCertifiedLetter({
+      const letter = await printMail.createCertifiedLetter({
         to,
         from,
         text: body,
@@ -613,8 +615,8 @@ router.post("/mailroom/:id/send", async (req, res) => {
       });
       db.prepare(
         `INSERT OR IGNORE INTO mail_dispatches (tenant_id, package_id, dispute_id, provider, provider_letter_id, tracking, expected_delivery, status)
-         VALUES (?, ?, ?, 'lob', ?, ?, ?, 'created')`
-      ).run(t, pkg.id, full.id, letter.id, letter.tracking || null, letter.expectedDelivery || null);
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'created')`
+      ).run(t, pkg.id, full.id, printMail.id, letter.id, letter.tracking || null, letter.expectedDelivery || null);
       sent.push({ ...letter, disputeId: full.id, ref: full.ref });
     } catch (err) {
       problems.push(`${full.ref}: ${err.message}`);
@@ -622,7 +624,7 @@ router.post("/mailroom/:id/send", async (req, res) => {
   }
 
   if (!sent.length) {
-    return back(res, target, { error: problems[0] || "Lob did not accept any letter in this package." });
+    return back(res, target, { error: problems[0] || `${printMail.name} did not accept any letter in this package.` });
   }
 
   const tracking = sent.find((letter) => letter.tracking)?.tracking || null;
@@ -638,11 +640,24 @@ router.post("/mailroom/:id/send", async (req, res) => {
   sent.forEach((letter) => mark.run(mailed, letter.disputeId, t));
   captureLetters(req.tenant, pkg, sent.map((letter) => letter.disputeId), t);
 
-  audit(t, actor(req), "Sent package through Lob", `${pkg.ref} · ${sent.length} certified letter(s)`);
+  audit(t, actor(req), `Sent package through ${printMail.name}`, `${pkg.ref} · ${sent.length} certified letter(s)`);
   const partial = problems.length ? ` ${problems.length} letter(s) failed: ${problems.join("; ")}` : "";
   back(res, target, {
-    notice: `${pkg.ref} handed to Lob — ${sent.length} certified letter(s)${lobMode === "test" ? " in test mode" : ""}.${partial}`
+    notice: `${pkg.ref} handed to ${printMail.name} — ${sent.length} certified letter(s)${printMail.mode === "test" ? " in test mode" : ""}.${partial}`
   });
+});
+
+/* The signed return receipt of one letter, once MailmanAPI has it. */
+router.get("/mailroom/:id/receipt/:dispatch", async (req, res) => {
+  const dispatch = db
+    .prepare("SELECT * FROM mail_dispatches WHERE id = ? AND package_id = ? AND tenant_id = ? AND provider = 'mailmanapi'")
+    .get(Number(req.params.dispatch), Number(req.params.id), tenantId(req));
+  if (!dispatch) return fail(res, 404, "Receipt not found", "That letter is not in this workspace.");
+  try {
+    sendPdf(res, `return-receipt-${dispatch.tracking || dispatch.id}.pdf`, await receiptPdf(dispatch.provider_letter_id));
+  } catch (err) {
+    back(res, `/app/mailroom/${dispatch.package_id}`, { error: err.message });
+  }
 });
 
 router.get("/mailroom/:id", (req, res) => {
@@ -691,8 +706,8 @@ router.get("/mailroom/:id", (req, res) => {
     snapshot: letters.length > 0 && Boolean(letters[0].captured_at),
     dispatches,
     events,
-    lobConfigured,
-    lobMode
+    printMail,
+    providerName
   });
 });
 

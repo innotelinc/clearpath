@@ -17,11 +17,13 @@ import adminRoutes from "./routes/admin.js";
 import portalRoutes from "./routes/portal.js";
 import platformRoutes from "./routes/platform.js";
 import lobWebhookRoutes from "./routes/lob-webhook.js";
+import mailmanWebhookRoutes from "./routes/mailmanapi-webhook.js";
 import stripeWebhookRoutes from "./routes/stripe-webhook.js";
 import billingRoutes from "./routes/billing.js";
 import ssoRoutes from "./routes/sso.js";
 import { adminGroup, ssoConfigured } from "./oidc.js";
 import { lobConfigured, lobMode, lobWebhookSecret } from "./lob.js";
+import { mailmanConfigured, mailmanMode, mailmanWebhookSecret } from "./mailmanapi.js";
 import { billingSummary, stripeConfigured, stripeMode, stripeWebhookSecret } from "./billing.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -53,6 +55,11 @@ if (lobConfigured) {
   console.log(`Clearpath: Lob print-and-mail enabled in ${lobMode} mode`);
   if (!lobWebhookSecret) {
     console.warn("Clearpath: LOB_WEBHOOK_SECRET is not set, so /webhooks/lob accepts unsigned delivery events");
+  }
+} else if (mailmanConfigured) {
+  console.log(`Clearpath: MailmanAPI print-and-mail enabled in ${mailmanMode} mode`);
+  if (!mailmanWebhookSecret) {
+    console.warn("Clearpath: MAILMANAPI_WEBHOOK_SECRET is not set, so /webhooks/mailmanapi refuses events until it is");
   }
 }
 
@@ -146,6 +153,7 @@ app.get("/healthz", (req, res) => {
 // raw (the signature covers the exact bytes) and mounted before the app's
 // cookie-authenticated pipeline.
 app.use("/webhooks", express.raw({ type: "application/json", limit: "1mb" }), lobWebhookRoutes);
+app.use("/webhooks", express.raw({ type: "application/json", limit: "1mb" }), mailmanWebhookRoutes);
 app.use("/webhooks", express.raw({ type: "application/json", limit: "1mb" }), stripeWebhookRoutes);
 
 app.use(express.urlencoded({ extended: false, limit: "1mb" }));

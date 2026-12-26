@@ -149,6 +149,22 @@ How it behaves:
 - `/webhooks/lob` is mounted before the session and CSRF pipeline because provider callbacks arrive unauthenticated. It verifies the signature when `LOB_WEBHOOK_SECRET` is set, records each event once, and moves the package through `mailed → in transit → delivered` (or `returned`).
 - A failing letter in a batch does not stop the rest: the ones that were accepted are recorded, the failures are reported in the flash notice, and the package keeps the tracking number of the first accepted letter.
 
+### MailmanAPI instead of Lob
+
+Without a `LOB_API_KEY`, the same buttons can run on [MailmanAPI](https://mailmanapi.com). If both keys are set, Lob is used.
+
+| Setting | Required | Purpose |
+| --- | --- | --- |
+| `MAILMANAPI_KEY` | yes, to enable | `mm_test_…` sends free test letters that are never printed, `mm_live_…` posts real certified mail from a prepaid balance |
+| `MAILMANAPI_WEBHOOK_SECRET` | recommended | Verifies the signature on delivery events; unset means `/webhooks/mailmanapi` refuses them |
+| `MAILMANAPI_SERVICE` | no | `certified` (default), or `certified_err` to also get the recipient's signature |
+
+- The tracking number arrives with the delivery events, because USPS assigns it when the letter is printed.
+- To see every tracking step of a test letter at once, call `POST https://mailmanapi.com/v1/mail/{id}/simulate` with `{"to": "receipt_ready"}` and the letter id from the package page.
+- With `certified_err` the package page links each signed receipt as a PDF once USPS has it.
+- Sending the same package twice never mails a letter twice: the idempotency key covers the package, the dispute and the text.
+- The letter and both addresses go to MailmanAPI, which keeps them for 2 years (sooner deleted on request), and to its print partner, which keeps its files for at least a year. With `MAILMANAPI_KEY` unset nothing is sent there.
+
 ---
 
 ## Billing
