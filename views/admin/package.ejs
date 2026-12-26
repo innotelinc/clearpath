@@ -20,11 +20,11 @@
   <div class="page-actions">
     <a class="btn" href="/app/mailroom">Mailroom</a>
     <% if (pkg.status === "Ready") { %>
-      <% if (lobConfigured) { %>
-        <form method="post" action="/app/mailroom/<%= pkg.id %>/send" data-confirm="Send <%= pkg.letters %> certified letter<%= pkg.letters === 1 ? '' : 's' %> through Lob? This spends real postage<%= lobMode === 'test' ? ' in test mode (no real mail)' : '' %>.">
+      <% if (printMail.configured) { %>
+        <form method="post" action="/app/mailroom/<%= pkg.id %>/send" data-confirm="Send <%= pkg.letters %> certified letter<%= pkg.letters === 1 ? '' : 's' %> through <%= printMail.name %>? This spends real postage<%= printMail.mode === 'test' ? ' in test mode (no real mail)' : '' %>.">
           <input type="hidden" name="_csrf" value="<%= csrf %>">
           <button class="btn btn-primary" type="submit" data-busy-label="Sending…">
-            <svg><use href="#i-send"/></svg>Send via Lob<%= lobMode === 'test' ? ' (test)' : '' %>
+            <svg><use href="#i-send"/></svg>Send via <%= printMail.name %><%= printMail.mode === 'test' ? ' (test)' : '' %>
           </button>
         </form>
       <% } %>
@@ -77,13 +77,13 @@
     <div class="card-head">
       <div>
         <h2>Dispatch</h2>
-        <p>Handed to Lob for printing and certified postage</p>
+        <p>Handed to <%= providerName(dispatches[0].provider) %> for printing and certified postage</p>
       </div>
-      <span class="badge <%= lobMode === 'live' ? 'teal' : 'gray' %> no-dot"><%= lobMode === 'live' ? 'Lob live' : 'Lob test' %></span>
+      <% if (printMail.configured) { %><span class="badge <%= printMail.mode === 'live' ? 'teal' : 'gray' %> no-dot"><%= printMail.name %> <%= printMail.mode %></span><% } %>
     </div>
     <div class="table-wrap">
       <table class="table">
-        <thead><tr><th>Letter</th><th>Lob id</th><th>Tracking</th><th>Expected</th><th>Status</th></tr></thead>
+        <thead><tr><th>Letter</th><th>Letter id</th><th>Tracking</th><th>Expected</th><th>Status</th></tr></thead>
         <tbody>
           <% dispatches.forEach((dispatch) => { %>
             <tr>
@@ -97,7 +97,12 @@
                 <% } %>
               </td>
               <td class="tiny muted"><%= dispatch.expected_delivery ? fmtDate(dispatch.expected_delivery) : "—" %></td>
-              <td><span class="badge <%= statusClass(dispatch.status) %> no-dot"><%= dispatch.status %></span></td>
+              <td>
+                <span class="badge <%= statusClass(dispatch.status) %> no-dot"><%= dispatch.status %></span>
+                <% if (dispatch.provider === "mailmanapi" && dispatch.status === "receipt ready") { %>
+                  <a class="tiny" href="/app/mailroom/<%= pkg.id %>/receipt/<%= dispatch.id %>">Signed receipt</a>
+                <% } %>
+              </td>
             </tr>
           <% }) %>
         </tbody>
@@ -174,10 +179,10 @@
       <% }) %>
     </div>
   <% } %>
-  <% if (!lobConfigured) { %>
+  <% if (!printMail.configured) { %>
     <div class="card-foot">
       <p class="tiny muted" style="margin:0">
-        Set <code>LOB_API_KEY</code> to print and post packages through Lob, with certified tracking and delivery events.
+        Set <code>LOB_API_KEY</code> or <code>MAILMANAPI_KEY</code> to print and post packages through Lob or MailmanAPI, with certified tracking and delivery events.
         Until then, print the packet and mark it mailed by hand.
       </p>
     </div>
